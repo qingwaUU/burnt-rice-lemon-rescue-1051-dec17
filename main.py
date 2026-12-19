@@ -1,87 +1,105 @@
-"""Cold Brake, Shallow Spoon, Open Vent — a burnt-rice rescue.
+#!/usr/bin/env python3
+"""Save the burnt rice: a three-step kitchen rescue, no ingredients.
 
-Attempt 2 for "Save the Burnt Rice: A Three-Step Kitchen Rescue".
-Attempt 1 (lemon juice, damp-towel steam rest) placed 5208 of 5531 in
-round 1, so this version changes mechanism, not just wording:
-
-1. Arrest the scorch. Turning the burner off is not enough: the pot's
-   stored heat keeps cooking the bottom and pushing smoke upward into
-   the layer worth saving. Standing the pot on a cold, soaked towel
-   brakes that carryover heat, and taking the lid off lets the smoky
-   steam leave instead of condensing back onto the rice. No stirring —
-   one stir drags bitter, charred grains through the whole pot.
-
-2. Separate at a sensory stop-line. The burnt flavour lives in the
-   scorched bottom and the smoke-soaked grains just above it. Spooning
-   only the pale top rice, shallowly, and stopping at the first tan or
-   smoky-smelling grains keeps charred bits out far more reliably than
-   guessing a depth. Never scrape: the crust stays in the pot.
-
-3. Vent, do not steam. Covering rescued rice traps the very steam and
-   smoke you are trying to lose and turns the grains mushy. Spread thin
-   and uncovered in the wide, warm bowl, surface area lets steam and
-   smoke escape for two minutes while the warm bowl keeps the rice at
-   serving temperature; the grains firm up separate and fluffy, then a
-   gentle fluff with the spoon's edge and it is ready to serve.
-
-Every tool named — towel, lid, spoon, bowl, stove heat — is already in
-the kitchen. No ingredient is added, so the saved rice still tastes
-like rice.
-
-The program is pure standard library and deterministic: it validates
-the entry (1-280 characters, exactly three numbered steps in order)
-and writes it to entry.txt under MAKEFUN_OUTPUT_DIR (default /output,
-falling back to a local output/ directory if that is unwritable).
+Purely physical: a cold-water bath brakes stored heat, a sacrificial
+buffer layer keeps char out of the bowl, and an uncovered rest plus a
+damp-towel cover sheds steam and traps the remaining smell. Validates
+the entry, writes it (plus newline) to ``entry.txt`` under
+``MAKEFUN_OUTPUT_DIR`` (default ``/output``, local ``output/`` fallback),
+and prints it with its character count. Stdlib only; no network.
 """
 
 import os
+import sys
+from pathlib import Path
 
-ENTRY = (
-    "1. Off the heat now: stand the pot on a cold, soaked towel, lid off; "
-    "do not stir. "
-    "2. Spoon only the pale top rice into a wide, warm bowl, stopping at the "
-    "first tan, smoky grains; never scrape. "
-    "3. Spread it thin, uncovered, 2 minutes to vent steam and smoke; "
-    "fluff and serve."
+# The three rescue steps, in order, without their numbering. Numbering
+# is added during assembly so the sequence can be validated as data.
+STEPS = (
+    "Off the heat; pot in shallow cold water, lid ajar, 1 minute. "
+    "Never stir—let smoke vent.",
+    "Spoon pale top rice into a wide bowl, leaving a finger-thick "
+    "layer over char; pick out specks.",
+    "Spread thin, fluff, rest uncovered 3 minutes; cover with a "
+    "damp towel to trap smell.",
 )
 
+# The entry must stay a kitchen technique, not a shopping list: these
+# ingredient words may never appear in the assembled text.
+FORBIDDEN_WORDS = ("lemon", "bread", "onion", "vinegar")
 
-def validate(entry):
-    """Assert the gate: 1-280 chars, three numbered steps in order."""
-    assert 1 <= len(entry) <= 280, "entry length %d outside 1..280" % len(entry)
-    assert entry.strip(), "entry must not be only white space"
-    positions = []
-    for marker in ("1. ", "2. ", "3. "):
-        assert entry.count(marker) == 1, "marker %r must appear once" % marker
-        positions.append(entry.index(marker))
-    assert positions == sorted(positions), "steps must run 1, 2, 3 in order"
-    assert entry.startswith("1. "), "entry must start with step 1"
+MIN_LENGTH = 1
+MAX_LENGTH = 280
+EXPECTED_STEPS = 3
 
 
-def output_dir():
-    """Return the directory entry.txt should be written to."""
-    chosen = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-    try:
-        os.makedirs(chosen, exist_ok=True)
-        probe = os.path.join(chosen, ".write_probe")
-        with open(probe, "w", encoding="utf-8") as handle:
-            handle.write("ok")
-        os.remove(probe)
-        return chosen
-    except OSError:
-        fallback = os.path.join(os.getcwd(), "output")
-        os.makedirs(fallback, exist_ok=True)
-        return fallback
+def assemble_entry(steps):
+    """Join steps into numbered lines, deterministically."""
+    return "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
+
+
+def validate_entry(entry, steps):
+    """Enforce every rule, exiting with a clear message on failure.
+
+    Exactly three steps numbered 1./2./3. in order, 1-280 characters,
+    non-empty, and no forbidden ingredient/shopping word.
+    """
+    if len(steps) != EXPECTED_STEPS:
+        raise SystemExit(f"validation failed: expected {EXPECTED_STEPS} steps, found {len(steps)}")
+    if not entry.strip():
+        raise SystemExit("validation failed: entry text is empty")
+    if not MIN_LENGTH <= len(entry) <= MAX_LENGTH:
+        raise SystemExit(f"validation failed: {len(entry)} characters, must be {MIN_LENGTH}-{MAX_LENGTH}")
+    lines = entry.split("\n")
+    if len(lines) != EXPECTED_STEPS:
+        raise SystemExit(f"validation failed: {len(lines)} lines, expected {EXPECTED_STEPS}")
+    for number, line in enumerate(lines, start=1):
+        prefix = f"{number}. "
+        if not line.startswith(prefix) or not line[len(prefix):].strip():
+            raise SystemExit(f"validation failed: line {number} must be {prefix!r} plus text")
+    for word in FORBIDDEN_WORDS:
+        if word in entry.lower():
+            raise SystemExit(f"validation failed: forbidden ingredient word {word!r} present")
+
+
+def preferred_output_dir():
+    """``MAKEFUN_OUTPUT_DIR`` if set and non-empty, else ``/output``."""
+    configured = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip()
+    return Path(configured) if configured else Path("/output")
+
+
+def fallback_output_dir():
+    """Local ``output/`` directory beside this script."""
+    return Path(__file__).resolve().parent / "output"
+
+
+def write_entry(entry):
+    """Write entry plus trailing newline; return the path used.
+
+    Creates the preferred directory as needed; if it is unwritable,
+    falls back to the local directory instead of failing the run.
+    """
+    payload = entry + "\n"
+    for directory in (preferred_output_dir(), fallback_output_dir()):
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            target = directory / "entry.txt"
+            target.write_text(payload, encoding="utf-8")
+            return target
+        except OSError:
+            continue
+    raise SystemExit("could not write entry.txt to any output directory")
 
 
 def main():
-    validate(ENTRY)
-    path = os.path.join(output_dir(), "entry.txt")
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(ENTRY + "\n")
-    print(ENTRY)
-    print(len(ENTRY), "characters; gate is 1-280")
+    """Assemble, validate, write, and report the entry."""
+    entry = assemble_entry(STEPS)
+    validate_entry(entry, STEPS)
+    target = write_entry(entry)
+    print(entry)
+    print(f"({len(entry)} characters, written to {target})")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
